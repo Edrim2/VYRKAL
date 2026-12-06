@@ -21,11 +21,11 @@ jobs:
       - name: Build APK
         run: |
           export ANDROID_JAR=$ANDROID_SDK_ROOT/platforms/android-34/android.jar
-          cd VYRKAL/android-app
+          cd android-app
           chmod +x build.sh
           bash build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: VYRKAL-APK
-          path: VYRKAL/android-app/build/*.apk
+          path: android-app/build/*.apk
           retention-days: 30

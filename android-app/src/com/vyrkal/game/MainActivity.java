@@ -20,7 +20,7 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         webView.setWebViewClient(new WebViewClient());
         setContentView(webView);
-        webView.loadUrl("file:///android_asset/realistic.html");
+        webView.loadUrl("file:///android_asset/trail.html");
     }
 
     @Override

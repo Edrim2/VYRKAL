@@ -27,6 +27,16 @@ if [ -d res ] && [ -n "$(ls -A res 2>/dev/null)" ]; then
     aapt2 compile --dir res -o build/res.zip
     LINK_INPUTS="build/res.zip"
 fi
+# Sincroniza a página jogável de web-preview para os assets do APK.
+WEB_PREVIEW="../web-preview"
+if [ -d "$WEB_PREVIEW" ]; then
+    mkdir -p assets/moto
+    cp "$WEB_PREVIEW/trail.html" "$WEB_PREVIEW/trail.js" "$WEB_PREVIEW/trail-core.js" \
+        "$WEB_PREVIEW/three.min.js" assets/
+    cp "$WEB_PREVIEW"/moto/*.js assets/moto/
+    echo "build-apk: assets sincronizados de $WEB_PREVIEW"
+fi
+
 ASSET_ARGS=""
 [ -d assets ] && ASSET_ARGS="-A assets"
 aapt2 link -I "$ANDROID_JAR" --manifest AndroidManifest.xml $ASSET_ARGS \
