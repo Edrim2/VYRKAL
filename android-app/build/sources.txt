@@ -1,0 +1,2 @@
+src/com/vyrkal/game/MainActivity.java
+build/gen/com/vyrkal/game/R.java

@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VYRKAL · Simulação Realista</title>
+<style>
+  html, body { margin:0; height:100%; background:#0d0f12; color:#e8e8e8; font-family:system-ui; overflow:hidden; }
+  canvas { position:fixed; inset:0; display:block; touch-action:none; }
+  #hud { position:fixed; top:10px; left:10px; background:rgba(20,23,27,.92); border:1px solid #2e333a; border-radius:10px; padding:10px 14px; font-size:12px; line-height:1.6; min-width:260px; }
+  #hud b { color:#ff6b00; }
+  #ctrl { position:fixed; bottom:10px; left:50%; transform:translateX(-50%); display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
+  button { background:#262b32; color:#e8e8e8; border:1px solid #3a4048; border-radius:8px; padding:8px 14px; cursor:pointer; font-size:13px; }
+  button.on { background:#ff6b00; color:#000; border-color:#ff6b00; }
+  #legend { position:fixed; bottom:70px; left:10px; font-size:11px; color:#9aa3ad; }
+</style>
+</head>
+<body>
+<div id="hud">Carregando...</div>
+<div id="ctrl">
+  <button id="gas">Acelerar (W)</button>
+  <button id="brake">Frear (S)</button>
+  <button id="cam">Câmera</button>
+  <button id="reset">Reset</button>
+</div>
+<div id="legend">W/S: acel/frear · A/D: direção · Espaço: reset · 1/2/3: câmera</div>
+<script src="three.min.js"></script>
+<script src="moto/CRF250FConfig.js"></script>
+<script src="moto/CRF250FMaterials.js"></script>
+<script src="moto/CRF250FGeometry.js"></script>
+<script src="moto/CRF250F.js"></script>
+<script src="moto/CRF250FController.js"></script>
+<script>
+(function(){
+  const renderer = new THREE.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+  renderer.shadowMap.enabled=true;
+  renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+  renderer.toneMapping=THREE.ACESFilmicToneMapping;
+  document.body.insertBefore(renderer.domElement, document.body.firstChild);
+  const scene=new THREE.Scene(); scene.background=new THREE.Color(0xc2d2d8);
+  scene.fog=new THREE.Fog(0xc2d2d8,400,1800);
+  const camera=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,0.5,5000);
+  scene.add(new THREE.HemisphereLight(0xdde9f0,0x3d4a2a,1.1));
+  const sun=new THREE.DirectionalLight(0xfff1dc,2.4); sun.position.set(500,900,350); sun.castShadow=true;
+  sun.shadow.mapSize.set(2048,2048); Object.assign(sun.shadow.camera,{left:-800,right:800,top:800,bottom:-800,near:10,far:2000});
+  sun.shadow.bias=-0.0005; scene.add(sun);
+
+  // ---- Terreno com superfícies ----
+  const OFF=600, SEG=192, STEP=(2*OFF)/SEG;
+  const SURF={ asfalto:{mu:0.9,rr:0.01}, terra:{mu:0.7,rr:0.03}, areia:{mu:0.45,rr:0.09}, grama:{mu:0.6,rr:0.035}, lama:{mu:0.35,rr:0.07}, pedras:{mu:0.55,rr:0.05} };
+  function h(x,z){ return Math.sin(x*0.006)*Math.cos(z*0.006)*40 + Math.sin(x*0.015+z*0.01)*8 + Math.cos(z*0.012)*6; }
+  function classify(x,z){
+    const n=Math.sin(x*0.003)*Math.cos(z*0.003);
+    if(Math.abs(x)<15 && Math.abs(z)<200) return 'asfalto';
+    if(n>0.3) return 'areia';
+    if(n<-0.3) return 'lama';
+    if(Math.abs(h(x,z)-h(x+1,z))>2) return 'pedras';
+    return 'terra';
+  }
+  const geo=new THREE.PlaneGeometry(2*OFF,2*OFF,SEG,SEG);
+  geo.rotateX(-Math.PI/2);
+  const pos=geo.attributes.position, col=new Float32Array(pos.count*3);
+  const CMAP={asfalto:0x4a4e55,terra:0x7b5530,areia:0xc9a862,grama:0x5f8a3a,lama:0x3f2c1d,pedras:0x6a6e70};
+  for(let i=0;i<pos.count;i++){
+    const x=pos.getX(i), z=pos.getZ(i);
+    pos.setY(i,h(x,z));
+    const c=new THREE.Color(CMAP[classify(x,z)]);
+    col[i*3]=c.r; col[i*3+1]=c.g; col[i*3+2]=c.b;
+  }
+  geo.setAttribute('color',new THREE.BufferAttribute(col,3));
+  geo.computeVertexNormals();
+  const ground=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.85}));
+  ground.receiveShadow=true; scene.add(ground);
+  function groundH(x,z){ return h(x,z); }
+  function groundN(x,z){ const e=1; const sx=(h(x+e,z)-h(x-e,z))/(2*e); const sz=(h(x,z+e)-h(x,z-e))/(2*e); return new THREE.Vector3(-sx,1,-sz).normalize(); }
+
+  // ---- Moto ----
+  const moto=new CRF250F();
+  scene.add(moto);
+  const ctrl=new CRF250FController(moto);
+
+  // ---- Física realista ----
+  const MASS=115, INERTIA=12; // kg, kg*m² (aprox)
+  const WHEELBASE=1.42, CG_HEIGHT=0.55, CG_REAR=0.65; // m
+  const state={
+    x:0, z:0, vx:0, vz:0, yaw:0, speed:0, roll:0, pitch:0,
+    suspF:0, suspR:0, // compressão suspensão (m)
+    velSuspF:0, velSuspR:0,
+  };
+  // Parâmetros suspensão
+  const SUSP={ k:18000, c:1200, restLen:0.28, maxComp:0.285 };
+  // Pneu
+  const TIRE={ radius:0.34, stiffness:200000 };
+
+  const keys={};
+  window.addEventListener('keydown',e=>{keys[e.key]=true; if(e.key===' ') reset();});
+  window.addEventListener('keyup',e=>{keys[e.key]=false;});
+
+  let camMode=0;
+  document.getElementById('cam').onclick=()=>{camMode=(camMode+1)%3;};
+  const gasBtn=document.getElementById('gas');
+  gasBtn.addEventListener('pointerdown',()=>keys['w']=true);
+  gasBtn.addEventListener('pointerup',()=>keys['w']=false);
+  const brkBtn=document.getElementById('brake');
+  brkBtn.addEventListener('pointerdown',()=>keys['s']=true);
+  brkBtn.addEventListener('pointerup',()=>keys['s']=false);
+  document.getElementById('reset').onclick=reset;
+
+  function reset(){
+    state.x=0; state.z=0; state.vx=0; state.vz=0; state.yaw=0; state.speed=0;
+    state.roll=0; state.pitch=0; state.suspF=0; state.suspR=0; state.velSuspF=0; state.velSuspR=0;
+    ctrl.resetar();
+  }
+
+  const hud=document.getElementById('hud');
+  let last=performance.now();
+  function frame(t){
+    requestAnimationFrame(frame);
+    const dt=Math.min((t-last)/1000,0.033); last=t;
+
+    // ---- Input ----
+    let throttle=0, brake=0, steer=0;
+    if(keys['w']||keys['W']||keys['ArrowUp']) throttle=1;
+    if(keys['s']||keys['S']||keys['ArrowDown']) brake=1;
+    if(keys['a']||keys['A']||keys['ArrowLeft']) steer=0.5;
+    if(keys['d']||keys['D']||keys['ArrowRight']) steer=-0.5;
+
+    const surf=SURF[classify(state.x,state.z)]||SURF.terra;
+    const mu=surf.mu, rr=surf.rr;
+
+    // ---- Direção ----
+    const steerAngle=steer*0.6; // rad
+    ctrl.setDirecao(steerAngle);
+
+    // ---- Forças longitudinais ----
+    const fx=Math.cos(state.yaw), fz=Math.sin(state.yaw);
+    const lateralX=-Math.sin(state.yaw), lateralZ=Math.cos(state.yaw);
+
+    // Força de aceleração (motor)
+    let driveForce=0;
+    if(throttle>0){
+      const vTop=25; // m/s (~90 km/h)
+      driveForce=MASS*4.5*Math.max(0,1-state.speed/vTop)*(1-0.3*state.speed/25);
+    }
+    // Força de frenagem
+    let brakeForce=0;
+    if(brake>0) brakeForce=MASS*8*mu;
+
+    // Resistência ao rolamento + arrasto
+    const drag=0.5*1.225*0.5*0.8*state.speed*Math.abs(state.speed); // aerodinâmico
+    const rollResist=rr*MASS*9.81;
+
+    // Força líquida longitudinal
+    let Fx=driveForce-brakeForce-Math.sign(state.speed)*rollResist-drag;
+    // Limitar pela aderência do pneu traseiro
+    const maxTraction=mu*MASS*9.81*0.6; // 60% do peso na traseira
+    Fx=Math.max(-maxTraction, Math.min(maxTraction, Fx));
+
+    // ---- Transferência de peso longitudinal ----
+    const ax=Fx/MASS;
+    const weightTransfer=ax*CG_HEIGHT/WHEELBASE;
+    const FzF=MASS*9.81*(CG_REAR/WHEELBASE)-weightTransfer*MASS; // carga dianteira
+    const FzR=MASS*9.81*(1-CG_REAR/WHEELBASE)+weightTransfer*MASS; // carga traseira
+    const FzF=Math.max(100,FzF), FzR=Math.max(100,FzR);
+
+    // ---- Curva: força lateral ----
+    // Velocidade angular desejada (bicycle model)
+    let yawRate=0;
+    if(Math.abs(steerAngle)>0.01 && Math.abs(state.speed)>0.5){
+      yawRate=state.speed*Math.tan(steerAngle)/WHEELBASE;
+    }
+    // Força centrífuga
+    const centForce=MASS*state.speed*yawRate;
+    // Limite de aderência lateral (pneus)
+    const maxLat=mu*Math.min(FzF,FzR)*0.9;
+    const latForce=Math.max(-maxLat,Math.min(maxLat,centForce));
+
+    // ---- Atualizar velocidade ----
+    state.speed += (Fx/MASS)*dt;
+    state.speed=Math.max(-3,Math.min(30,state.speed));
+    // Yaw
+    state.yaw += yawRate*dt;
+    // Posição
+    const spd=state.speed;
+    state.x += Math.cos(state.yaw)*spd*dt + lateralX*(latForce/MASS)*dt*dt*0.5;
+    state.z += Math.sin(state.yaw)*spd*dt + lateralZ*(latForce/MASS)*dt*dt*0.5;
+
+    // ---- Suspensão spring-damper ----
+    const gh=groundH(state.x,state.z);
+    const gn=groundN(state.x,state.z);
+    // Compressão = distância entre chassis e terreno - rest length
+    const targetCompF=0.28 - (gh - (state.y-0.34))*0.5; // simplificado
+    const targetCompR=targetCompF;
+    // Spring-damper
+    const springF=SUSP.k*(targetCompF-state.suspF);
+    const dampF=SUSP.c*(0-state.velSuspF);
+    state.velSuspF += (springF+dampF)/10*dt;
+    state.suspF += state.velSuspF*dt;
+    state.suspF=Math.max(0,Math.min(SUSP.maxComp,state.suspF));
+    state.velSuspR += (springF+dampF)/10*dt;
+    state.suspR += state.velSuspR*dt;
+    state.suspR=Math.max(0,Math.min(SUSP.maxComp,state.suspR));
+
+    // ---- Inclinação (roll) em curvas ----
+    const targetRoll=-latForce*CG_HEIGHT/(MASS*9.81*0.8); // lean into turn
+    state.roll += (targetRoll-state.roll)*5*dt;
+    state.roll=Math.max(-0.6,Math.min(0.6,state.roll));
+
+    // ---- Pitch (frenagem/aceleração) ----
+    const targetPitch=ax*CG_HEIGHT/WHEELBASE*0.5;
+    state.pitch += (targetPitch-state.pitch)*8*dt;
+
+    // ---- Atualizar pose da moto ----
+    const y=gh+0.34-state.suspF*0.3;
+    moto.position.set(state.x, y, state.z);
+    moto.rotation.y=state.yaw;
+    moto.rotation.z=state.roll;
+    moto.rotation.x=state.pitch;
+    ctrl.setDirecao(steerAngle);
+    ctrl.setCompressao(state.suspF);
+    ctrl.setBalanca(state.suspR*0.5);
+    ctrl.setRolagem(state.speed*dt* (state.speed>0?1:-1)*0.5 + (ctrl.moto.rodaTraseira?0:0));
+
+    // ---- Câmera ----
+    const cp=Math.cos(state.yaw), sp=Math.sin(state.yaw);
+    if(camMode===0){ // chase
+      camera.position.set(state.x-cp*7, y+3, state.z-sp*7);
+      camera.lookAt(state.x, y+1, state.z);
+    } else if(camMode===1){ // first person
+      camera.position.set(state.x+cp*0.2, y+1.4, state.z+sp*0.2);
+      camera.lookAt(state.x+cp*20, y+1.2, state.z+sp*20);
+    } else { // orbit
+      const t=performance.now()*0.0003;
+      camera.position.set(state.x+Math.cos(t)*12, y+6, state.z+Math.sin(t)*12);
+      camera.lookAt(state.x,y+0.5,state.z);
+    }
+
+    // ---- HUD ----
+    const kmh=(Math.abs(state.speed)*3.6).toFixed(0);
+    const surfName=Object.keys(SURF).find(k=>classify(state.x,state.z)===k)||'terra';
+    hud.innerHTML=`<b>Vel:</b> ${kmh} km/h · <b>Sup:</b> ${surfName}<br>`+
+      `<b>Susp F:</b> ${(state.suspF*100).toFixed(0)}cm · <b>Susp R:</b> ${(state.suspR*100).toFixed(0)}cm<br>`+
+      `<b>Roll:</b> ${(state.roll*57.3).toFixed(1)}° · <b>Pitch:</b> ${(state.pitch*57.3).toFixed(1)}°<br>`+
+      `<b>Aderência:</b> μ=${surf.mu} · <b>Carga F/R:</b> ${FzF.toFixed(0)}/${FzR.toFixed(0)}N`;
+
+    renderer.render(scene,camera);
+  }
+  requestAnimationFrame(frame);
+
+  window.addEventListener('resize',()=>{renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();});
+  document.getElementById('cam').onclick=()=>{camMode=(camMode+1)%3;};
+  let g=false,b=false;
+  document.getElementById('gas').addEventListener('pointerdown',()=>{g=true;keys['w']=true;});
+  document.getElementById('gas').addEventListener('pointerup',()=>{g=false;keys['w']=false;});
+  document.getElementById('brake').addEventListener('pointerdown',()=>{b=true;keys['s']=true;});
+  document.getElementById('brake').addEventListener('pointerup',()=>{b=false;keys['s']=false;});
+})();
+</script>
+</body>
+</html>
