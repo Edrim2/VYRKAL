@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRF250F · Modelo procedural</title>
+<style>
+  html, body { margin:0; height:100%; background:#16191d; color:#e8e8e8;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow:hidden; }
+  canvas { position:fixed; inset:0; display:block; touch-action:none; cursor:grab; }
+  #painel { position:fixed; top:10px; left:10px; width:280px; max-height:calc(100% - 20px); overflow:auto;
+    background:rgba(20,23,27,.92); border:1px solid #2e333a; border-radius:10px; padding:12px; font-size:13px; }
+  #painel h3 { margin:0 0 8px; font-size:15px; }
+  .linha { display:flex; justify-content:space-between; align-items:center; margin:6px 0; gap:8px; }
+  .linha input { width:130px; }
+  .btns { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+  button { background:#262b32; color:#e8e8e8; border:1px solid #3a4048; border-radius:8px;
+    padding:6px 9px; cursor:pointer; font-size:12px; }
+  button.on { background:#ff6b00; color:#000; border-color:#ff6b00; }
+  #info { position:fixed; bottom:10px; left:50%; transform:translateX(-50%); background:rgba(20,23,27,.92);
+    padding:8px 12px; border-radius:8px; font-size:13px; max-width:90%; }
+</style>
+</head>
+<body>
+
+<div id="painel">
+  <h3>CRF250F · inspeção</h3>
+  <div class="btns">
+    <button data-vista="frente">Frente</button>
+    <button data-vista="lateral">Lateral</button>
+    <button data-vista="traseira">Traseira</button>
+    <button data-vista="topo">Topo</button>
+  </div>
+  <div class="btns">
+    <button id="giro">Girar</button>
+    <button id="wire">Wireframe</button>
+    <button id="luz">Iluminação: estúdio</button>
+    <button id="inspecao">Inspecionar</button>
+    <button id="zin">+</button>
+    <button id="zout">−</button>
+  </div>
+  <div class="linha">Direção <input id="dir" type="range" min="-0.6" max="0.6" step="0.01" value="0"></div>
+  <div class="linha">Garfo (compressão, m) <input id="comp" type="range" min="0" max="0.285" step="0.005" value="0"></div>
+  <div class="linha">Balança traseira (rad) <input id="bal" type="range" min="-0.15" max="0.35" step="0.01" value="0"></div>
+  <div class="linha">Rolagem (m) <input id="rol" type="range" min="0" max="10" step="0.05" value="0"></div>
+  <div class="btns"><button id="reset">Resetar</button></div>
+</div>
+
+<div id="info">Clique em "Inspecionar" e depois em uma peça para ver o nome dela.</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r160/three.min.js"></script>
+<script src="CRF250FConfig.js"></script>
+<script src="CRF250FMaterials.js"></script>
+<script src="CRF250FGeometry.js"></script>
+<script src="CRF250F.js"></script>
+<script src="CRF250FController.js"></script>
+<script src="example.js"></script>
+</body>
+</html>
